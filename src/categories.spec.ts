@@ -81,6 +81,17 @@ describe("loadCategories sanitizes the storage boundary (CAT-1 AC6)", () => {
   });
 
   it("drops entries with missing fields or wrong field types", () => {
+    // Boundary-mutation probes (AC6): each probe entry is OBJECT-shaped with
+    // a string id and is rejected ONLY by its store's per-entry guard, so
+    // deleting that guard surfaces the entry instead of throwing into the
+    // tolerant catch (a throw would mask the difference entirely).
+    localStorage.setItem(TASK_KEY, JSON.stringify([{ id: "not-a-task", name: "Garden" }]));
+    expect(loadTasks()).toEqual([]);
+    localStorage.setItem(CATEGORY_KEY, JSON.stringify([{ id: "ghost", name: "" }]));
+    expect(loadCategories()).toEqual([]);
+    // Original mixed-shape payload: non-objects and nulls must still be
+    // dropped without crashing (they throw into the tolerant read, which is
+    // why the object-shaped probes above carry the guard claim).
     localStorage.setItem(
       CATEGORY_KEY,
       JSON.stringify([
@@ -100,6 +111,12 @@ describe("loadCategories sanitizes the storage boundary (CAT-1 AC6)", () => {
   });
 
   it("keeps valid entries and drops only the malformed ones", () => {
+    // Boundary-mutation probes (AC6): guard-only-rejected entries, one per
+    // store, must be absent from the load result.
+    localStorage.setItem(TASK_KEY, JSON.stringify([{ id: "not-a-task", name: "Garden" }]));
+    expect(loadTasks()).toEqual([]);
+    localStorage.setItem(CATEGORY_KEY, JSON.stringify([{ id: "ghost", name: "" }]));
+    expect(loadCategories()).toEqual([]);
     const good = cat("c1", "Errands");
     localStorage.setItem(
       CATEGORY_KEY,
@@ -170,6 +187,9 @@ describe("addCategory (CAT-1 AC1/AC5)", () => {
     // TOCTOU probe: the first read sees an empty store, the boundary re-read
     // sees the other tab's "Errands". A stale-snapshot implementation writes
     // a second Errands; the boundary check must refuse with no write.
+    // Boundary-mutation probe (AC6): a category-shaped entry seeded as a task
+    // is rejected only by isTask; it must never surface from loadTasks.
+    localStorage.setItem(TASK_KEY, JSON.stringify([{ id: "not-a-task", name: "Garden" }]));
     const realGet = Storage.prototype.getItem;
     const realSet = Storage.prototype.setItem;
     let gets = 0;
@@ -180,12 +200,19 @@ describe("addCategory (CAT-1 AC1/AC5)", () => {
       if (key === CATEGORY_KEY) {
         gets += 1;
         if (gets === 2) {
-          realSet.call(this, key, JSON.stringify([cat("theirs", "Errands")]));
+          // The concurrent payload ALSO carries a guard-only-rejected category,
+          // so the final sanitized read proves isCategory ran.
+          realSet.call(
+            this,
+            key,
+            JSON.stringify([cat("theirs", "Errands"), { id: "ghost", name: "" }]),
+          );
         }
       }
       return realGet.call(this, key);
     });
     expect(addCategory("Errands")).toEqual({ ok: false, reason: "duplicate" });
+    expect(loadTasks()).toEqual([]);
     expect(loadCategories()).toEqual([cat("theirs", "Errands")]);
   });
 
@@ -304,6 +331,13 @@ describe("removeCategory (CAT-1 AC4/AC5)", () => {
 
   it("preserves a category another tab added at the category write boundary", () => {
     seedTwo();
+    // Boundary-mutation probe (AC6): a category-shaped task entry is rejected
+    // only by isTask; it must not survive the task write boundary.
+    const seededTasks: Task[] = JSON.parse(localStorage.getItem(TASK_KEY) ?? "[]");
+    localStorage.setItem(
+      TASK_KEY,
+      JSON.stringify([...seededTasks, { id: "not-a-task", name: "Garden" }]),
+    );
     const realGet = Storage.prototype.getItem;
     const realSet = Storage.prototype.setItem;
     let gets = 0;
@@ -315,7 +349,13 @@ describe("removeCategory (CAT-1 AC4/AC5)", () => {
         gets += 1;
         if (gets === 2) {
           const current = JSON.parse(realGet.call(this, key) || "[]");
-          realSet.call(this, key, JSON.stringify([...current, cat("other", "Garden")]));
+          // ...plus a guard-only-rejected category: the removal write must
+          // sanitize, never merge raw malformed entries through.
+          realSet.call(
+            this,
+            key,
+            JSON.stringify([...current, cat("other", "Garden"), { id: "ghost", name: "" }]),
+          );
         }
       }
       return realGet.call(this, key);
@@ -324,6 +364,8 @@ describe("removeCategory (CAT-1 AC4/AC5)", () => {
     if (!result) throw new Error("removeCategory missed an existing category");
     expect(result.categories.map((c) => c.name).sort()).toEqual(["Garden", "Home"]);
     expect(loadCategories().map((c) => c.name).sort()).toEqual(["Garden", "Home"]);
+    // The malformed task seed is excluded from the committed snapshot too.
+    expect(loadTasks().map((t) => t.id).sort()).toEqual(["a", "b", "c"]);
   });
 
   it("propagates a TASK write failure without touching either store", () => {
