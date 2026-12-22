@@ -126,6 +126,21 @@ describe("loadCategories boundary validation", () => {
       ]),
     );
     expect(loadCategories()).toEqual([{ id: "ok1", name: "Errands" }]);
+
+    // Task boundary, same AC6 discipline: this object is a unique, non-null
+    // object with a string id, so it survives every other clause in the
+    // strict read — ONLY the `isTask` guard rejects it (completed is not a
+    // boolean). Deleting that guard must make this assertion go red.
+    localStorage.setItem(
+      TASKS_KEY,
+      JSON.stringify([
+        { id: "good-task", title: "Real", completed: false, createdAt: 2 },
+        { id: "bad-task", title: "Ghost", completed: "no", createdAt: 1 },
+      ]),
+    );
+    expect(loadTasks()).toEqual([
+      { id: "good-task", title: "Real", completed: false, createdAt: 2 },
+    ]);
   });
 
   it("tolerates an unreadable store at mount", () => {

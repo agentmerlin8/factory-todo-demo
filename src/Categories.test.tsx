@@ -14,6 +14,7 @@ import {
 } from "./store";
 
 const CATS_KEY = "todo-demo:categories";
+const TASKS_KEY = "todo-demo:tasks";
 const themeCss = readFileSync(join(__dirname, "index.css"), "utf8");
 
 beforeEach(() => {
@@ -320,10 +321,18 @@ describe("CAT-1 — failure paths", () => {
         { id: "y", name: "errands" },
       ]),
     );
-    saveTasks([
-      { id: "a", title: "Filed task", completed: false, createdAt: 1, categoryId: "ok" },
-      { id: "b", title: "Orphan task", completed: false, createdAt: 2, categoryId: "gone" },
-    ]);
+    // Seed the RAW payload (saveTasks would sanitize): the third entry is an
+    // object with a unique string id, so every other clause of the strict
+    // read keeps it — only `isTask` rejects it (completed is not boolean).
+    // Deleting that guard renders it and the count/absence assertions go red.
+    localStorage.setItem(
+      TASKS_KEY,
+      JSON.stringify([
+        { id: "a", title: "Filed task", completed: false, createdAt: 1, categoryId: "ok" },
+        { id: "b", title: "Orphan task", completed: false, createdAt: 2, categoryId: "gone" },
+        { id: "bad-task", title: "Ghost task", completed: "no", createdAt: 3 },
+      ]),
+    );
     render(<App />);
 
     expect(screen.getByRole("heading", { name: /to-do/i })).toBeInTheDocument();
@@ -332,6 +341,9 @@ describe("CAT-1 — failure paths", () => {
     expect(screen.getByRole("combobox", { name: "Category for Orphan task" })).toHaveValue(
       "",
     );
+    // The guard-rejected task must be absent from the render and the count.
+    expect(screen.queryByText("Ghost task")).toBeNull();
+    expect(screen.getByTestId("task-count")).toHaveTextContent("2 tasks");
   });
 
   it("invalid stored category JSON renders the app without crashing", () => {
