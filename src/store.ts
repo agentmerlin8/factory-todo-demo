@@ -188,6 +188,16 @@ function hasCategoryName(categories: Category[], name: string): boolean {
   return categories.some((c) => c.name.toLowerCase() === name.toLowerCase());
 }
 
+/**
+ * The fixed fallback group's name is RESERVED (CAT-1 AC1). A user row with
+ * that name in any casing would render a second group indistinguishable from
+ * the fixed one — and, being a normal row, could be removed, which amounts
+ * to removing Uncategorized. Compared trimmed and case-insensitively.
+ */
+function isReservedCategoryName(name: string): boolean {
+  return name.trim().toLowerCase() === UNCATEGORIZED_NAME.toLowerCase();
+}
+
 /** Runtime guard for one stored category (see isTask for the rationale). */
 export function isCategory(value: unknown): value is Category {
   if (typeof value !== "object" || value === null) return false;
@@ -216,6 +226,11 @@ function readCategoriesStrict(): Category[] {
   for (const entry of parsed) {
     if (!isCategory(entry) || ids.has(entry.id)) continue;
     const name = entry.name.trim();
+    // AC1 reservation: a stored row named "Uncategorized" (any casing) is
+    // invalid at the boundary — it would render a second, removable group
+    // indistinguishable from the fixed fallback. Dropping it orphans its
+    // assignments, which fall back to the fixed group by construction (AC6).
+    if (isReservedCategoryName(name)) continue;
     const key = name.toLowerCase();
     if (names.has(key)) continue; // AC6: never render two "errands"
     ids.add(entry.id);
@@ -240,14 +255,22 @@ export type AddCategoryResult =
 export function addCategory(name: string): AddCategoryResult {
   const trimmed = name.trim();
   if (!trimmed) return { ok: false, reason: "empty" };
-  if (hasCategoryName(readCategoriesStrict(), trimmed)) {
+  // Reserved-name check before anything is written (AC1): "Uncategorized"
+  // is the fixed fallback, not a user row. Same "duplicate" reason, so the
+  // existing "That category already exists." feedback covers it.
+  if (isReservedCategoryName(trimmed) || hasCategoryName(readCategoriesStrict(), trimmed)) {
     return { ok: false, reason: "duplicate" };
   }
   const category: Category = { id: newId(), name: trimmed };
   // Write-boundary re-read: another tab may have added the same name (or
   // other categories) since the check above; the commit is the authority.
+  // The reserved-name test is repeated here on purpose: the fresh list is
+  // sanitized, so a reserved row a concurrent tab commits is already gone
+  // from it — the boundary decision must not depend on that sanitized view.
   const fresh = readCategoriesStrict();
-  if (hasCategoryName(fresh, trimmed)) return { ok: false, reason: "duplicate" };
+  if (isReservedCategoryName(trimmed) || hasCategoryName(fresh, trimmed)) {
+    return { ok: false, reason: "duplicate" };
+  }
   const committed = [...new Map([...fresh, category].map((c) => [c.id, c])).values()];
   localStorage.setItem(CATEGORY_KEY, JSON.stringify(committed));
   emit();

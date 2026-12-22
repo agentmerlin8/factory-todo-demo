@@ -257,6 +257,83 @@ describe("addCategory (CAT-1 AC1/AC5)", () => {
   });
 });
 
+describe("reserved Uncategorized name (CAT-1 AC1)", () => {
+  it("rejects 'uncategorized' in any casing or padding with reason 'duplicate' and no write", () => {
+    for (const reserved of [
+      "uncategorized",
+      "UNCATEGORIZED",
+      " Uncategorized ",
+      "uNcAtEgOrIzEd",
+    ]) {
+      expect(addCategory(reserved)).toEqual({ ok: false, reason: "duplicate" });
+      expect(localStorage.getItem(CATEGORY_KEY)).toBeNull();
+      expect(loadCategories()).toEqual([]);
+    }
+  });
+
+  it("writes nothing on rejection when the store already holds categories", () => {
+    seedCategories([cat("c1", "Home")]);
+    const before = localStorage.getItem(CATEGORY_KEY);
+    expect(addCategory(" Uncategorized ")).toEqual({ ok: false, reason: "duplicate" });
+    expect(localStorage.getItem(CATEGORY_KEY)).toBe(before);
+    expect(loadCategories()).toEqual([cat("c1", "Home")]);
+  });
+
+  it("still accepts names that merely CONTAIN the reserved word", () => {
+    const result = addCategory("Uncategorized-ish");
+    if (!result.ok) throw new Error("addCategory over-blocked a non-reserved name");
+    expect(result.category.name).toBe("Uncategorized-ish");
+  });
+
+  it("rejects the reserved name a concurrent tab commits between the check and the write boundary", () => {
+    // TOCTOU probe: the other tab commits its reserved-name row AFTER we
+    // enter addCategory but BEFORE the boundary re-read. The sanitized
+    // re-read drops that row, so the fresh list alone cannot witness it —
+    // the boundary needs the reserved-name check itself. Without it this
+    // call writes a fresh "uncategorized" row.
+    const concurrent = [cat("c1", "Home"), cat("theirs", "UNCATEGORIZED")];
+    seedCategories([cat("c1", "Home")]);
+    const realGet = Storage.prototype.getItem;
+    const realSet = Storage.prototype.setItem;
+    let gets = 0;
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (
+      this: Storage,
+      key: string,
+    ) {
+      if (key === CATEGORY_KEY) {
+        gets += 1;
+        if (gets === 1) {
+          realSet.call(this, key, JSON.stringify(concurrent));
+        }
+      }
+      return realGet.call(this, key);
+    });
+    expect(addCategory("uncategorized")).toEqual({ ok: false, reason: "duplicate" });
+    // Nothing was committed: the concurrent payload is byte-identical.
+    expect(JSON.parse(localStorage.getItem(CATEGORY_KEY) ?? "[]")).toEqual(concurrent);
+  });
+
+  it("drops a stored reserved-name row on load, orphaning its tasks to Uncategorized", () => {
+    seedCategories([
+      cat("reserved", "Uncategorized"),
+      cat("c1", "Home"),
+      cat("reserved2", "  uncategorized  "),
+    ]);
+    saveTasks([
+      task("a", 1, { categoryId: "reserved" }),
+      task("b", 2, { categoryId: "reserved2" }),
+      task("c", 3, { categoryId: "c1" }),
+    ]);
+    expect(loadCategories()).toEqual([cat("c1", "Home")]);
+
+    const groups = groupTasks(loadTasks(), loadCategories(), "all");
+    expect(groups.map((g) => g.name)).toEqual(["Home", UNCATEGORIZED_NAME]);
+    const fallback = groups.find((g) => g.id === UNCATEGORIZED_ID);
+    if (!fallback) throw new Error("Uncategorized group missing");
+    expect(fallback.tasks.map((t) => t.id)).toEqual(["b", "a"]);
+  });
+});
+
 describe("removeCategory (CAT-1 AC4/AC5)", () => {
   const seedTwo = () => {
     seedCategories([cat("c1", "Errands"), cat("c2", "Home")]);

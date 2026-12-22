@@ -575,3 +575,53 @@ describe("CAT-1 visual acceptance — themed opaque focus rings", () => {
     }
   });
 });
+
+describe("CAT-1 AC1 — reserved Uncategorized name", () => {
+  it("sanitizes a stored reserved row: ONE Uncategorized region, no removable duplicate", async () => {
+    seedCategories([
+      { id: "reserved", name: "uncategorized" },
+      { id: "c1", name: "Home" },
+    ]);
+    seedTasks([
+      task("a", "Orphan", 1, { categoryId: "reserved" }),
+      task("b", "Fix the tap", 2, { categoryId: "c1" }),
+    ]);
+    const user = userEvent.setup();
+    render(<App />);
+
+    // The user row is dropped at the boundary; its task falls back to the
+    // fixed group, so there is exactly ONE region named Uncategorized.
+    expect(groupNames()).toEqual(["Home (1)", "Uncategorized (1)"]);
+    expect(screen.getAllByRole("region", { name: /uncategorized/i })).toHaveLength(1);
+    expect(titlesIn(group("Uncategorized"))).toEqual(["Orphan"]);
+    expect(loadCategories()).toEqual([{ id: "c1", name: "Home" }]);
+
+    await openManage(user);
+    // The fixed row is the only "Uncategorized" in the panel and offers no
+    // remove control — the stored row never becomes a manageable category.
+    expect(within(panel()).getAllByText("Uncategorized")).toHaveLength(1);
+    expect(
+      within(panel()).queryByRole("button", { name: /remove category uncategorized/i }),
+    ).toBeNull();
+    expect(
+      within(panel()).getAllByRole("button", { name: /^remove category/i }),
+    ).toHaveLength(1);
+  });
+
+  it("rejects creating a category named Uncategorized with the existing feedback and no write", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await openManage(user);
+
+    for (const reserved of ["uncategorized", " Uncategorized "]) {
+      await user.clear(categoryInput());
+      await user.type(categoryInput(), reserved);
+      await user.click(addCategoryButton());
+      expect(screen.getByRole("alert")).toHaveTextContent(/already exists/i);
+      expect(localStorage.getItem(CATEGORY_KEY)).toBeNull();
+      expect(categoryInput().value).toBe(reserved); // draft retained
+    }
+    expect(loadCategories()).toEqual([]);
+    expect(screen.getByRole("status")).toHaveTextContent("");
+  });
+});
