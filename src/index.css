@@ -412,6 +412,64 @@ h1::after {
   outline-offset: 2px;
 }
 
+/* ── Categories (CAT-1) ───────────────────────────────────────────
+   Grouped view + category controls. Text pairs reuse the audited palette:
+   --ink on --surface-raised, --ink-soft on paper/surface, --danger on
+   --surface (all >= 4.5:1, both themes). New focusables use the opaque
+   --focus-indicator ring. */
+
+.add-select,
+.task-category {
+  flex-shrink: 0; max-width: 9.5rem; padding: 0.3rem 0.45rem;
+  font: inherit; font-size: 0.82rem; color: var(--ink);
+  background: var(--surface-raised); border: 1px solid var(--rule-strong);
+  border-radius: 8px;
+}
+.task-category { margin-left: auto; max-width: 8.5rem; border-radius: 6px; }
+
+.category-bar {
+  margin-top: 1.6rem; display: flex; flex-direction: column;
+  align-items: flex-start; gap: 0.35rem;
+}
+.category-panel {
+  margin-top: 0.6rem; padding: 0.8rem; background: var(--surface);
+  border: 1px solid var(--rule); border-radius: 12px;
+}
+.category-form { display: flex; gap: 0.5rem; }
+.category-input {
+  flex: 1; min-width: 0; padding: 0.5rem 0.7rem;
+  font: inherit; font-size: 0.9rem; color: var(--ink);
+  background: var(--surface-raised); border: 1px solid var(--rule-strong);
+  border-radius: 8px;
+}
+.category-list {
+  list-style: none; margin: 0.7rem 0 0; padding: 0;
+  display: flex; flex-direction: column; gap: 0.3rem;
+}
+.category-row { display: flex; align-items: center; gap: 0.6rem; font-size: 0.9rem; }
+.category-name { color: var(--ink); }
+.category-fixed { margin-left: auto; font-size: 0.75rem; color: var(--ink-soft); }
+.category-remove {
+  margin-left: auto; padding: 0.1rem 0.4rem;
+  font: 600 0.85rem/1.4 var(--sans); color: var(--danger);
+  background: none; border: 0; cursor: pointer;
+}
+
+.add-select:focus-visible,
+.category-input:focus-visible,
+.category-remove:focus-visible,
+.task-category:focus-visible {
+  outline: 2px solid var(--focus-indicator);
+  outline-offset: 2px;
+}
+
+.task-groups { display: flex; flex-direction: column; gap: 1.1rem; }
+.task-group-title {
+  margin: 0 0 0.45rem; font: 600 0.78rem/1.4 var(--sans);
+  letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-soft);
+}
+.task-group-count { color: var(--ink-soft); }
+
 /* ── Footer ────────────────────────────────────────────────────── */
 
 .app-footer {
