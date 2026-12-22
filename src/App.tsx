@@ -1,23 +1,30 @@
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
+  addCategory,
   addTask,
   deleteTask,
   filterTasks,
+  groupTasks,
+  loadCategories,
   loadFilter,
   loadTasks,
+  removeCategory,
   saveFilter,
+  setTaskCategory,
   sortNewestFirst,
   toggleTask,
+  UNCATEGORIZED_NAME,
+  type Category,
   type Filter,
   type Task,
 } from "./store";
 
 /**
  * TOD-1 — add a task; TOD-2 — list tasks; TOD-3 — complete/uncomplete;
- * TOD-4 — delete a task; TOD-5 — filter view. Form + list on the store
- * seam (src/store.ts is the only module touching localStorage). Ordering,
- * the empty state and filtering live here; the store owns persistence.
+ * TOD-4 — delete a task; TOD-5 — filter view; CAT-1 — task categories
+ * (grouped list, manage panel, per-task category selects). Form + list on
+ * the store seam (src/store.ts is the only module touching localStorage).
  */
 const FILTERS: { value: Filter; label: string }[] = [
   { value: "all", label: "All" },
@@ -32,6 +39,12 @@ function viewLabel(filter: Filter): string {
 export default function App() {
   const [tasks, setTasks] = useState<Task[]>(() => sortNewestFirst(loadTasks()));
   const [filter, setFilter] = useState<Filter>(() => loadFilter());
+  const [categories, setCategories] = useState<Category[]>(() => loadCategories());
+  const [addCategoryId, setAddCategoryId] = useState("");
+  const [newCategoryName, setNewCategoryName] = useState("");
+  // Category rejection shares the assertive alert; "" = no error.
+  const [categoryError, setCategoryError] = useState<"" | "blank" | "duplicate">("");
+  const [manageOpen, setManageOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [rejected, setRejected] = useState(false);
   const [storageFailed, setStorageFailed] = useState(false);
@@ -40,6 +53,7 @@ export default function App() {
   // be told, or the action is silent (round-5 finding).
   const [announcement, setAnnouncement] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const categoryInputRef = useRef<HTMLInputElement>(null);
   // Monotonic addition sequence: under a filter that HIDES new tasks
   // (Completed), the visible count never changes on add, so same-title
   // adds would produce identical live-region text and the second success
@@ -50,11 +64,18 @@ export default function App() {
   // it. `tasks` stays the FULL committed list so filtering never touches
   // task data (AC4) and hidden tasks survive mutations.
   const visible = filterTasks(tasks, filter);
+  // CAT-1 AC3: grouped view; group sizes already reflect the active filter.
+  const groups = groupTasks(tasks, categories, filter);
+  const sortedCategories = [...categories].sort((a, b) => a.name.localeCompare(b.name));
+
+  // Alert gating: every success path clears ALL three flags (stale-alert-flag gate).
+  function clearAlerts() { setRejected(false); setCategoryError(""); setStorageFailed(false); }
+  function failStorage() { setRejected(false); setCategoryError(""); setStorageFailed(true); }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     try {
-      const task = addTask(title);
+      const task = addTask(title, addCategoryId || null);
       if (!task) {
         // AC2: empty/whitespace rejected — no task created, input keeps focus.
         setRejected(true);
@@ -69,6 +90,7 @@ export default function App() {
       setTasks(next);
       setTitle("");
       setRejected(false);
+      setCategoryError("");
       setStorageFailed(false);
       // Include the running total: identical live-region text does NOT
       // re-trigger an announcement, so two tasks with the same title would
@@ -81,8 +103,11 @@ export default function App() {
       setAnnouncement(
         `Added ${task.title}. ${shown} ${shown === 1 ? "task" : "tasks"} shown. Addition ${addSeq.current}.`,
       );
+      setAddCategoryId("");
       inputRef.current?.focus();
     } catch {
+      setRejected(false);
+      setCategoryError("");
       setStorageFailed(true);
       inputRef.current?.focus();
     }
@@ -104,6 +129,7 @@ export default function App() {
       // showing "Give the task a name" after a successful toggle (round-1
       // finding; same class as the failure-path masking fixed in TOD-3).
       setRejected(false);
+      setCategoryError("");
       // Include the completed count: direction-specific wording alone does
       // NOT distinguish completing two DIFFERENT tasks with the same title
       // (identical live-region text never re-announces — round-2 finding,
@@ -136,10 +162,8 @@ export default function App() {
       // AC5: `tasks` is untouched, so the controlled checkbox reverts to the
       // persisted state on re-render — the UI never shows an unsaved flip.
       // The failure surfaces on the same assertive alert the add form uses.
-      // Clear a pending blank-input rejection first: the shared alert
-      // prioritizes `rejected`, which would otherwise mask the storage
-      // error with "Give the task a name" (round-2 finding).
       setRejected(false);
+      setCategoryError("");
       setStorageFailed(true);
     }
   }
@@ -166,6 +190,7 @@ export default function App() {
       // assertive "Give the task a name" after a successful delete is
       // misleading (round-1 finding, same class as the toggle path).
       setRejected(false);
+      setCategoryError("");
       // Operation-specific wording plus the remaining count: two deletes
       // of same-title tasks must still re-announce (identical live-region
       // text never fires twice — same class as the add/toggle findings).
@@ -195,6 +220,7 @@ export default function App() {
       // still holds it — no silent loss. Shared assertive alert; clear the
       // blank-input flag first so it cannot mask the storage error.
       setRejected(false);
+      setCategoryError("");
       setStorageFailed(true);
     }
   }
@@ -206,6 +232,7 @@ export default function App() {
       saveFilter(next);
       setFilter(next);
       setRejected(false);
+      setCategoryError("");
       setStorageFailed(false);
       // Announce the new view and its filtered count (polite region). The
       // label + count differ per selection, so switches always re-announce.
@@ -218,9 +245,79 @@ export default function App() {
       // is ever shown. Shared assertive alert; clear the blank-input flag
       // first so it cannot mask the storage error.
       setRejected(false);
+      setCategoryError("");
       setStorageFailed(true);
     }
   }
+
+  function handleAddCategory(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    try {
+      const result = addCategory(newCategoryName);
+      if (!result) {
+        // AC1: blank and case-insensitive duplicates are rejected; the draft
+        // stays in the input for editing.
+        setCategoryError(newCategoryName.trim() ? "duplicate" : "blank");
+        categoryInputRef.current?.focus();
+        return;
+      }
+      setCategories(result.categories);
+      setNewCategoryName("");
+      clearAlerts();
+      setAnnouncement(`Added category ${result.category.name}. ${result.categories.length} ${result.categories.length === 1 ? "category" : "categories"}.`);
+      categoryInputRef.current?.focus();
+    } catch {
+      failStorage();
+      categoryInputRef.current?.focus();
+    }
+  }
+
+  function handleRemoveCategory(id: string) {
+    try {
+      const result = removeCategory(id);
+      if (!result) {
+        // Another tab already removed it: drop the stale row silently.
+        setCategories((prev) => prev.filter((c) => c.id !== id));
+        if (addCategoryId === id) setAddCategoryId("");
+        return;
+      }
+      // Render from the COMMITTED snapshots (two-store write) — no readback.
+      setCategories(result.categories);
+      setTasks(sortNewestFirst(result.tasks));
+      if (addCategoryId === id) setAddCategoryId("");
+      clearAlerts();
+      setAnnouncement(`Removed category ${result.category.name}. ${result.movedTasks} ${result.movedTasks === 1 ? "task" : "tasks"} moved to ${UNCATEGORIZED_NAME}. ${result.categories.length} ${result.categories.length === 1 ? "category" : "categories"} left.`);
+      // The remove control just unmounted: land on a surviving control.
+      (categoryInputRef.current ?? inputRef.current)?.focus();
+    } catch {
+      failStorage();
+    }
+  }
+
+  function handleSetTaskCategory(id: string, value: string) {
+    try {
+      const result = setTaskCategory(id, value === "" ? null : value);
+      if (!result) return; // no-op or stale row: nothing happened, stay silent
+      setTasks(sortNewestFirst(result.tasks));
+      clearAlerts();
+      const name = categories.find((c) => c.id === result.task.categoryId)?.name ?? UNCATEGORIZED_NAME;
+      const inGroup = result.tasks.filter((t) => (t.categoryId ?? null) === (result.task.categoryId ?? null)).length;
+      setAnnouncement(`Moved ${result.task.title} to ${name}. ${inGroup} ${inGroup === 1 ? "task" : "tasks"} in ${name}.`);
+      // The row may remount under another group: re-focus its select, else the input.
+      queueMicrotask(() => (document.getElementById(`task-category-${id}`) ?? inputRef.current)?.focus());
+    } catch {
+      failStorage();
+    }
+  }
+
+  function alertMessage(): string {
+    if (rejected) return "Give the task a name — blank tasks don’t count.";
+    if (categoryError === "blank") return "Give the category a name — blank categories don’t count.";
+    if (categoryError === "duplicate") return "That category already exists — names are case-insensitive.";
+    return storageFailed ? "Task couldn’t be saved. Check browser storage and try again." : "Press Enter or hit Add. Everything stays in this browser.";
+  }
+
+  const alertActive = rejected || categoryError !== "" || storageFailed;
 
   return (
     <main className="app">
@@ -252,25 +349,19 @@ export default function App() {
             aria-invalid={rejected}
             aria-describedby="add-hint"
           />
+          {/* CAT-1 AC2: category at add time, default Uncategorized. Only
+              mounted when a category exists — with none, Uncategorized is
+              the only possible group and the control would be meaningless. */}
+          {categories.length > 0 && (
+            <select className="category-select" aria-label="Category for new task" value={addCategoryId} onChange={(event) => setAddCategoryId(event.target.value)}>
+              <option value="">{UNCATEGORIZED_NAME}</option>{sortedCategories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          )}
           <button className="add-button" type="submit">
             Add
           </button>
         </div>
-        <p
-          id="add-hint"
-          className={
-            rejected || storageFailed
-              ? "add-hint add-hint--error"
-              : "add-hint"
-          }
-          role={rejected || storageFailed ? "alert" : undefined}
-        >
-          {rejected
-            ? "Give the task a name — blank tasks don’t count."
-            : storageFailed
-              ? "Task couldn’t be saved. Check browser storage and try again."
-              : "Press Enter or hit Add. Everything stays in this browser."}
-        </p>
+        <p id="add-hint" className={alertActive ? "add-hint add-hint--error" : "add-hint"} role={alertActive ? "alert" : undefined}>{alertMessage()}</p>
       </form>
 
       {/* Always mounted: a live region added at the same time as its text is
@@ -300,43 +391,29 @@ export default function App() {
         <p data-testid="task-count" className="task-count">
           {visible.length === 1 ? "1 task" : `${visible.length} tasks`}
         </p>
-        {visible.length > 0 ? (
-          <ul className="task-list">
-            {visible.map((task) => (
-              <li
-                key={task.id}
-                className={
-                  task.completed ? "task-item task-item--completed" : "task-item"
-                }
-              >
-                {/* TOD-3 AC1: the checkbox takes the marker slot the decorative
-                    dot held. Controlled by the store-backed state, so a failed
-                    persist reverts it (AC5) instead of showing an unsaved flip.
-                    The title is a real <label>, so clicking the text toggles
-                    too (round-1 MINOR-3). */}
-                <input
-                  id={`task-toggle-${task.id}`}
-                  type="checkbox"
-                  checked={task.completed}
-                  onChange={() => handleToggle(task.id)}
-                />
-                <label className="task-title" htmlFor={`task-toggle-${task.id}`}>
-                  {task.title}
-                </label>
-                {/* TOD-4 AC1: per-task delete, named for screen readers via
-                    aria-label; the ✕ glyph is CSS content so the row's text
-                    stays the task title alone. type="button" — never submits
-                    the add form. */}
-                <button
-                  id={`task-delete-${task.id}`}
-                  type="button"
-                  className="task-delete"
-                  aria-label={`Delete ${task.title}`}
-                  onClick={() => handleDelete(task.id)}
-                />
-              </li>
-            ))}
-          </ul>
+        {groups.length > 0 ? (
+          groups.map((group) => (
+            <section key={group.categoryId ?? "uncategorized"} className="task-group" aria-label={`${group.name}, ${group.tasks.length} ${group.tasks.length === 1 ? "task" : "tasks"}`}>
+              <h2 className="group-heading">{group.name}{" "}<span className="group-count">({group.tasks.length})</span></h2>
+              <ul className="task-list">
+                {/* ONE row per task: controlled checkbox (reverts on a failed persist, AC5),
+                    clickable title label, named delete button, and CAT-1's
+                    per-task select — an orphaned assignment reads Uncategorized. */}
+                {group.tasks.map((task) => (
+                  <li key={task.id} className={task.completed ? "task-item task-item--completed" : "task-item"}>
+                    <input id={`task-toggle-${task.id}`} type="checkbox" checked={task.completed} onChange={() => handleToggle(task.id)} />
+                    <label className="task-title" htmlFor={`task-toggle-${task.id}`}>{task.title}</label>
+                    {categories.length > 0 && (
+                      <select id={`task-category-${task.id}`} className="category-select" aria-label={`Category for ${task.title}`} value={categories.find((c) => c.id === task.categoryId)?.id ?? ""} onChange={(event) => handleSetTaskCategory(task.id, event.target.value)}>
+                        <option value="">{UNCATEGORIZED_NAME}</option>{sortedCategories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                      </select>
+                    )}
+                    <button id={`task-delete-${task.id}`} type="button" className="task-delete" aria-label={`Delete ${task.title}`} onClick={() => handleDelete(task.id)} />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))
         ) : (
           // TOD-2 AC2/AC5: empty (or corrupt) store renders a friendly line,
           // never a blank section. Reuses the theme's .tagline — no new CSS.
@@ -347,6 +424,32 @@ export default function App() {
               ? "Nothing here yet — add your first task above."
               : `No ${filter} tasks right now.`}
           </p>
+        )}
+      </section>
+
+      {/* CAT-1 — manage categories: add on the fly, remove one (its tasks fall
+          back to Uncategorized), Uncategorized shown as fixed. After the list
+          in DOM order so the pre-existing keyboard-order tests hold. */}
+      <section className="manage-section" aria-label="Categories">
+        <button type="button" className="filter-button manage-toggle" aria-expanded={manageOpen} onClick={() => setManageOpen((open) => !open)}>
+          {manageOpen ? "Hide categories" : "Manage categories"}
+        </button>
+        {manageOpen && (
+          <div className="manage-panel">
+            <form className="manage-add-form" onSubmit={handleAddCategory} noValidate>
+              <label className="visually-hidden" htmlFor="new-category">New category name</label>
+              <div className="add-row manage-add-row">
+                <input id="new-category" ref={categoryInputRef} className="add-input" type="text" value={newCategoryName} onChange={(event) => { setNewCategoryName(event.target.value); if (categoryError) setCategoryError(""); }} placeholder="New category name" autoComplete="off" aria-invalid={categoryError !== ""} aria-describedby="add-hint" />
+                <button className="add-button" type="submit">Add category</button>
+              </div>
+            </form>
+            <ul className="category-list">
+              {sortedCategories.map((c) => (
+                <li key={c.id} className="category-item"><span className="category-name">{c.name}</span><button type="button" className="task-delete" aria-label={`Remove category ${c.name}`} onClick={() => handleRemoveCategory(c.id)} /></li>
+              ))}
+              <li className="category-item category-item--fixed"><span className="category-name">{UNCATEGORIZED_NAME}</span><span className="category-fixed-note">fixed</span></li>
+            </ul>
+          </div>
         )}
       </section>
 
