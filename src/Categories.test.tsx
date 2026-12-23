@@ -10,6 +10,7 @@ import { loadCategories, loadTasks, saveTasks, type Category } from "./store";
 const themeCss = readFileSync(join(__dirname, "index.css"), "utf8");
 
 const CATS_KEY = "todo-demo:categories";
+const TASKS_KEY = "todo-demo:tasks";
 
 function seedCategories(categories: Category[]): void {
   localStorage.setItem(CATS_KEY, JSON.stringify(categories));
@@ -394,18 +395,24 @@ describe("CAT-1 — failure paths", () => {
   it("malformed stored category entries are dropped and orphans fall back to Uncategorized", async () => {
     localStorage.setItem(
       CATS_KEY,
-      JSON.stringify([{ id: "ghost", name: "" }, { id: "home", name: "Home" }, null]),
+      JSON.stringify([{ id: "ghost", name: "" }, { id: "home", name: "Home" }]),
     );
-    saveTasks([
-      { id: "a", title: "Real cat", completed: false, createdAt: 2, categoryId: "home" },
-      { id: "b", title: "Ghost cat", completed: false, createdAt: 1, categoryId: "ghost" },
-    ]);
+    localStorage.setItem(
+      TASKS_KEY,
+      JSON.stringify([
+        { id: "a", title: "Real cat", completed: false, createdAt: 2, categoryId: "home" },
+        { id: "b", title: "Ghost cat", completed: false, createdAt: 1, categoryId: "ghost" },
+        { id: "bad-task", name: "Ghost task" },
+      ]),
+    );
     const user = userEvent.setup();
     render(<App />);
     expect(screen.getByRole("region", { name: "Home, 1 task" })).toBeInTheDocument();
     expect(
       screen.getByRole("region", { name: "Uncategorized, 1 task" }),
     ).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(loadTasks().map((t) => t.id).sort()).toEqual(["a", "b"]);
     await openManagePanel(user);
     expect(
       screen.getByRole("button", { name: "Remove category Home" }),

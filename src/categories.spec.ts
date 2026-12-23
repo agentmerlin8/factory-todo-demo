@@ -29,6 +29,40 @@ function seedCategories(categories: Category[]): void {
   seedCategoriesRaw(JSON.stringify(categories));
 }
 
+function serializeCategories(categories: Category[]): string {
+  return JSON.stringify(categories);
+}
+
+function seedGhostTask(): void {
+  localStorage.setItem(
+    TASKS_KEY,
+    JSON.stringify([{ id: "ghost-task", name: "Ghost" }]),
+  );
+}
+
+function seedRemoveWorld(): void {
+  seedCategories([cat("home", "Home"), cat("work", "Work")]);
+  localStorage.setItem(
+    TASKS_KEY,
+    JSON.stringify([
+      { id: "t1", title: "Fix tap", completed: false, createdAt: 3, categoryId: "home" },
+      { id: "t2", title: "Buy milk", completed: false, createdAt: 2, categoryId: "work" },
+      { id: "t3", title: "Legacy", completed: true, createdAt: 1 },
+    ]),
+  );
+}
+
+function seedSetWorld(): void {
+  seedCategories([cat("home", "Home"), cat("work", "Work")]);
+  localStorage.setItem(
+    TASKS_KEY,
+    JSON.stringify([
+      { id: "t1", title: "Fix tap", completed: false, createdAt: 3, categoryId: "home" },
+      { id: "t2", title: "Legacy", completed: false, createdAt: 2 },
+    ]),
+  );
+}
+
 beforeEach(() => {
   localStorage.clear();
 });
@@ -61,31 +95,41 @@ describe("CAT-1 storage boundary — loadCategories", () => {
   it("drops an entry rejected only by the category guard (missing name)", () => {
     const good = cat("ok", "Errands");
     seedCategoriesRaw(JSON.stringify([good, { id: "ghost" }]));
+    seedGhostTask();
     expect(loadCategories()).toEqual([good]);
+    expect(loadTasks()).toEqual([]);
   });
 
   it("drops an entry with a non-string name (isCategory type guard)", () => {
     const good = cat("ok", "Errands");
     seedCategoriesRaw(JSON.stringify([good, { id: "ghost", name: 42 }]));
+    seedGhostTask();
     expect(loadCategories()).toEqual([good]);
+    expect(loadTasks()).toEqual([]);
   });
 
   it("drops an entry with an empty name (isCategory trim guard)", () => {
     const good = cat("ok", "Errands");
     seedCategoriesRaw(JSON.stringify([good, { id: "ghost", name: "" }]));
+    seedGhostTask();
     expect(loadCategories()).toEqual([good]);
+    expect(loadTasks()).toEqual([]);
   });
 
   it("drops an entry with a whitespace-only name (isCategory trim guard)", () => {
     const good = cat("ok", "Errands");
     seedCategoriesRaw(JSON.stringify([good, { id: "ghost", name: "   " }]));
+    seedGhostTask();
     expect(loadCategories()).toEqual([good]);
+    expect(loadTasks()).toEqual([]);
   });
 
   it("drops an entry with an empty id (id.length guard)", () => {
     const good = cat("ok", "Errands");
     seedCategoriesRaw(JSON.stringify([good, { id: "", name: "Ghost" }]));
+    seedGhostTask();
     expect(loadCategories()).toEqual([good]);
+    expect(loadTasks()).toEqual([]);
   });
 
   it("drops an entry whose id is not a string even with a length property", () => {
@@ -95,7 +139,9 @@ describe("CAT-1 storage boundary — loadCategories", () => {
     seedCategoriesRaw(
       JSON.stringify([good, { id: ["ghost"], name: "Ghost" }]),
     );
+    seedGhostTask();
     expect(loadCategories()).toEqual([good]);
+    expect(loadTasks()).toEqual([]);
   });
 
   it("drops null entries without crashing (object/null guard)", () => {
@@ -138,7 +184,9 @@ describe("CAT-1 storage boundary — loadCategories", () => {
     seedCategoriesRaw(
       JSON.stringify([good, { id: "ghost", name: "" }, cat("ok", "Home")]),
     );
+    seedGhostTask();
     expect(loadCategories()).toEqual([good]);
+    expect(loadTasks()).toEqual([]);
   });
 
   it("isCategory accepts a valid category and rejects guard-only shapes", () => {
@@ -275,7 +323,7 @@ describe("CAT-1 — addCategory", () => {
     unsubscribe();
   });
 
-  it("propagates storage READ errors (strict mutation read)", () => {
+  it("propagates storage READ errors (addCategory strict read)", () => {
     seedCategories([cat("a", "Home")]);
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new DOMException("Storage disabled", "SecurityError");
@@ -286,17 +334,7 @@ describe("CAT-1 — addCategory", () => {
 });
 
 describe("CAT-1 — removeCategory", () => {
-  const seedWorld = () => {
-    seedCategories([cat("home", "Home"), cat("work", "Work")]);
-    localStorage.setItem(
-      TASKS_KEY,
-      JSON.stringify([
-        { id: "t1", title: "Fix tap", completed: false, createdAt: 3, categoryId: "home" },
-        { id: "t2", title: "Buy milk", completed: false, createdAt: 2, categoryId: "work" },
-        { id: "t3", title: "Legacy", completed: true, createdAt: 1 },
-      ]),
-    );
-  };
+  const seedWorld = seedRemoveWorld;
 
   it("removes the category and moves its tasks to Uncategorized in the same committed snapshot", () => {
     seedWorld();
@@ -403,7 +441,7 @@ describe("CAT-1 — removeCategory", () => {
       if (key === CATS_KEY) {
         catGets += 1;
         if (catGets === 2) {
-          realSet.call(this, key, JSON.stringify([cat("work", "Work")]));
+          realSet.call(this, key, serializeCategories([cat("work", "Work")]));
         }
       }
       return realGet.call(this, key);
@@ -455,7 +493,7 @@ describe("CAT-1 — removeCategory", () => {
     unsubscribe();
   });
 
-  it("propagates storage READ errors (strict mutation read)", () => {
+  it("propagates storage READ errors (removeCategory strict read)", () => {
     seedWorld();
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new DOMException("Storage disabled", "SecurityError");
@@ -466,16 +504,7 @@ describe("CAT-1 — removeCategory", () => {
 });
 
 describe("CAT-1 — setTaskCategory", () => {
-  const seedWorld = () => {
-    seedCategories([cat("home", "Home"), cat("work", "Work")]);
-    localStorage.setItem(
-      TASKS_KEY,
-      JSON.stringify([
-        { id: "t1", title: "Fix tap", completed: false, createdAt: 3, categoryId: "home" },
-        { id: "t2", title: "Legacy", completed: false, createdAt: 2 },
-      ]),
-    );
-  };
+  const seedWorld = seedSetWorld;
 
   it("round-trips an assignment and returns the committed snapshot", () => {
     seedWorld();
@@ -578,7 +607,7 @@ describe("CAT-1 — setTaskCategory", () => {
     unsubscribe();
   });
 
-  it("propagates storage READ errors (strict mutation read)", () => {
+  it("propagates storage READ errors (setTaskCategory strict read)", () => {
     seedWorld();
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new DOMException("Storage disabled", "SecurityError");
@@ -623,7 +652,7 @@ describe("CAT-1 — extended addTask / addTaskWithSnapshot", () => {
     expect(loadTasks()).toEqual([]);
   });
 
-  it("propagates storage READ errors (strict mutation read)", () => {
+  it("propagates storage READ errors (addTask strict read)", () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new DOMException("Storage disabled", "SecurityError");
     });
