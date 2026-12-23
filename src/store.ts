@@ -11,29 +11,13 @@ export interface Task {
   title: string;
   completed: boolean;
   createdAt: number;
-  /** Optional single category assignment. ABSENT on legacy/unassigned
-   * tasks — never materialized as null. */
-  categoryId?: string | null;
+  categoryId?: string | null; // optional; ABSENT (never null) on legacy/unassigned
 }
 
-export interface Category {
-  id: string;
-  name: string;
-}
-
+export interface Category { id: string; name: string; }
 /** Fixed fallback group — never a stored row. */
 export const UNCATEGORIZED_NAME = "Uncategorized";
-
-export interface TaskGroup {
-  /** Stable React key (prefixed so a stored id can never collide). */
-  key: string;
-  /** Category id, or null for the fixed Uncategorized group. */
-  categoryId: string | null;
-  name: string;
-  tasks: Task[];
-  /** Number of tasks VISIBLE in this group under the active filter. */
-  count: number;
-}
+export interface TaskGroup { key: string; categoryId: string | null; name: string; tasks: Task[]; count: number; }
 
 export type Filter = "all" | "active" | "completed";
 
@@ -199,35 +183,16 @@ export function newId(): string {
  * That narrows the window to a single synchronous read+write and, crucially,
  * never drops a record another tab already committed.
  */
-export interface AddTaskResult {
-  task: Task;
-  /** The exact list committed by this write. Callers render from THIS
-   * snapshot — no post-write readback. */
-  tasks: Task[];
-}
+export interface AddTaskResult { task: Task; tasks: Task[]; }
 
-/**
- * CAT-1 — extended addTask. Same strict-read + write-boundary merge
- * discipline as toggleTask/deleteTask; returns the COMMITTED snapshot so
- * the UI never depends on a post-write readback. `categoryId` is optional:
- * absent (not null) on tasks that have no category, keeping legacy
- * 4-field task records byte-identical.
- */
-export function addTaskWithSnapshot(
-  title: string,
-  categoryId: string | null = null,
-): AddTaskResult | null {
+/** CAT-1 — extended addTask: strict read + write-boundary merge, returns the
+ * COMMITTED snapshot (no post-write readback); categoryId stays ABSENT when
+ * unset so legacy 4-field records stay intact. */
+export function addTaskWithSnapshot(title: string, categoryId: string | null = null): AddTaskResult | null {
   const trimmed = title.trim();
   if (!trimmed) return null;
-  const task: Task = {
-    id: newId(),
-    title: trimmed,
-    completed: false,
-    createdAt: Date.now(),
-  };
-  if (typeof categoryId === "string" && categoryId.length > 0) {
-    task.categoryId = categoryId;
-  }
+  const task: Task = { id: newId(), title: trimmed, completed: false, createdAt: Date.now() };
+  if (typeof categoryId === "string" && categoryId.length > 0) task.categoryId = categoryId;
   const current = readTasksStrict(); // strict: access errors propagate
   const byId = new Map(current.map((t) => [t.id, t]));
   if (!byId.has(task.id)) byId.set(task.id, task);
@@ -236,11 +201,7 @@ export function addTaskWithSnapshot(
   emit();
   return { task, tasks: committed };
 }
-
-export function addTask(
-  title: string,
-  categoryId: string | null = null,
-): Task | null {
+export function addTask(title: string, categoryId: string | null = null): Task | null {
   return addTaskWithSnapshot(title, categoryId)?.task ?? null;
 }
 
@@ -309,107 +270,52 @@ export function deleteTask(id: string): DeleteResult | null {
   return { task: removed, tasks: committed };
 }
 
-/**
- * CAT-1 — category store. Same boundary discipline as tasks: every field is
- * validated once at the storage boundary, duplicate ids and case-insensitive
- * duplicate names are dropped (first wins), names are trimmed, and render
- * reads are tolerant while mutation reads propagate access errors.
- */
+/** CAT-1 — category boundary guard (same discipline as isTask: every field). */
 export function isCategory(value: unknown): value is Category {
   if (typeof value !== "object" || value === null) return false;
   const c = value as Record<string, unknown>;
-  return (
-    typeof c.id === "string" &&
-    c.id.length > 0 &&
-    typeof c.name === "string" &&
-    c.name.trim().length > 0
-  );
+  return typeof c.id === "string" && c.id.length > 0 && typeof c.name === "string" && c.name.trim().length > 0;
 }
-
 function readCategoriesStrict(): Category[] {
   const raw = localStorage.getItem(CATEGORIES_KEY); // throws on access failure
   if (!raw) return [];
   let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return [];
-  }
+  try { parsed = JSON.parse(raw); } catch { return []; }
   if (!Array.isArray(parsed)) return [];
-  const seenIds = new Set<string>();
-  const seenNames = new Set<string>();
-  const categories: Category[] = [];
+  const seenIds = new Set<string>(); const seenNames = new Set<string>();
+  const out: Category[] = [];
   for (const entry of parsed) {
     if (!isCategory(entry)) continue;
-    const name = entry.name.trim();
-    const nameKey = name.toLowerCase();
-    if (seenIds.has(entry.id) || seenNames.has(nameKey)) continue;
-    seenIds.add(entry.id);
-    seenNames.add(nameKey);
-    categories.push({ id: entry.id, name });
+    const name = entry.name.trim(); const key = name.toLowerCase();
+    if (seenIds.has(entry.id) || seenNames.has(key)) continue;
+    seenIds.add(entry.id); seenNames.add(key); out.push({ id: entry.id, name });
   }
-  return categories;
+  return out;
 }
-
 export function loadCategories(): Category[] {
-  try {
-    return readCategoriesStrict();
-  } catch {
-    // Tolerant render read: an unreadable category store renders as no user
-    // categories (every task falls back to Uncategorized) instead of
-    // crashing the mount.
-    return [];
-  }
+  try { return readCategoriesStrict(); } catch { return []; } // tolerant render read
 }
-
-export interface AddCategoryResult {
-  category: Category;
-  /** The committed category list; render from THIS snapshot. */
-  categories: Category[];
-}
-
+export interface AddCategoryResult { category: Category; categories: Category[]; }
 export function addCategory(name: string): AddCategoryResult | null {
   const trimmed = typeof name === "string" ? name.trim() : "";
   if (!trimmed) return null;
-  const nameKey = trimmed.toLowerCase();
-  const current = readCategoriesStrict(); // strict: access errors propagate
-  if (current.some((c) => c.name.toLowerCase() === nameKey)) return null;
-  // Re-read + merge at the write boundary; reject a duplicate that another
-  // tab committed between the first read and now.
-  const fresh = readCategoriesStrict();
-  if (fresh.some((c) => c.name.toLowerCase() === nameKey)) return null;
+  const key = trimmed.toLowerCase();
+  if (readCategoriesStrict().some((c) => c.name.toLowerCase() === key)) return null;
+  const fresh = readCategoriesStrict(); // re-read + merge at write boundary
+  if (fresh.some((c) => c.name.toLowerCase() === key)) return null;
   const byId = new Map(fresh.map((c) => [c.id, c]));
-  let id = newId();
-  while (byId.has(id)) id = newId();
-  const category: Category = { id, name: trimmed };
-  byId.set(id, category);
+  let id = newId(); while (byId.has(id)) id = newId();
+  const category: Category = { id, name: trimmed }; byId.set(id, category);
   const committed = [...byId.values()];
-  localStorage.setItem(CATEGORIES_KEY, JSON.stringify(committed));
-  emit();
+  localStorage.setItem(CATEGORIES_KEY, JSON.stringify(committed)); emit();
   return { category, categories: committed };
 }
-
-export interface RemoveCategoryResult {
-  category: Category;
-  /** Committed category list after the write. */
-  categories: Category[];
-  /** Committed task list after the write — no task is ever deleted. */
-  tasks: Task[];
-  /** How many tasks were moved to Uncategorized. */
-  moved: number;
-}
-
-/**
- * CAT-1 — remove a category and move its tasks to Uncategorized in one
- * operation. Two-store write: re-read BOTH stores at the write boundary so a
- * concurrent tab's commits are merged, not clobbered. If the second write
- * fails the first is rolled back best-effort so no partial removal is left
- * behind (AC5). The intermediate state is safe by construction regardless:
- * orphaned assignments render as Uncategorized.
- */
+export interface RemoveCategoryResult { category: Category; categories: Category[]; tasks: Task[]; moved: number; }
+/** CAT-1 — remove a category + move its tasks to Uncategorized in one committed
+ * snapshot (two-store write: re-read both at the write boundary, roll the first
+ * back best-effort if the second fails; orphans render as Uncategorized). */
 export function removeCategory(id: string): RemoveCategoryResult | null {
-  const current = readCategoriesStrict();
-  if (!current.some((c) => c.id === id)) return null;
+  if (!readCategoriesStrict().some((c) => c.id === id)) return null;
   const freshCategories = readCategoriesStrict();
   const target = freshCategories.find((c) => c.id === id);
   if (!target) return null; // removed by another tab between reads
@@ -426,110 +332,49 @@ export function removeCategory(id: string): RemoveCategoryResult | null {
     localStorage.setItem(CATEGORIES_KEY, JSON.stringify(committedCategories));
     localStorage.setItem(STORAGE_KEY, JSON.stringify(committedTasks));
   } catch (error) {
-    try {
-      localStorage.setItem(CATEGORIES_KEY, JSON.stringify(freshCategories));
-    } catch {
-      // Best-effort rollback; surface the original failure.
-    }
+    try { localStorage.setItem(CATEGORIES_KEY, JSON.stringify(freshCategories)); } catch { /* best-effort */ }
     throw error;
   }
   emit();
-  return {
-    category: target,
-    categories: committedCategories,
-    tasks: committedTasks,
-    moved,
-  };
+  return { category: target, categories: committedCategories, tasks: committedTasks, moved };
 }
-
-export interface SetTaskCategoryResult {
-  task: Task;
-  /** The committed task list; render from THIS snapshot. */
-  tasks: Task[];
-  /** The category the assignment resolved to, or null for Uncategorized. */
-  category: Category | null;
-}
-
-/**
- * CAT-1 — assign (or clear) one task's category. Same write-boundary merge
- * discipline as toggleTask. A categoryId that is null/absent/non-string — or
- * that does not exist in the category store — resolves to Uncategorized, and
- * the key is REMOVED from the task rather than materialized as null.
- */
-export function setTaskCategory(
-  id: string,
-  categoryId: string | null,
-): SetTaskCategoryResult | null {
-  const current = readTasksStrict(); // strict: access errors propagate
-  if (!current.some((t) => t.id === id)) return null;
-  let category: Category | null = null;
-  if (categoryId !== null && typeof categoryId === "string") {
-    const categories = readCategoriesStrict();
-    category = categories.find((c) => c.id === categoryId) ?? null;
-  }
-  const normalized = category ? category.id : null;
+export interface SetTaskCategoryResult { task: Task; tasks: Task[]; category: Category | null; }
+/** CAT-1 — set/clear one task's category (write-boundary merge); unknown/null
+ * resolves to Uncategorized with the field REMOVED, never materialized null. */
+export function setTaskCategory(id: string, categoryId: string | null): SetTaskCategoryResult | null {
+  if (!readTasksStrict().some((t) => t.id === id)) return null;
+  const category = typeof categoryId === "string" ? readCategoriesStrict().find((c) => c.id === categoryId) ?? null : null;
   const fresh = readTasksStrict();
   const byId = new Map(fresh.map((t) => [t.id, t]));
   const base = byId.get(id);
   if (!base) return null; // removed by another tab between reads
   const { categoryId: _omit, ...rest } = base;
-  const updated: Task =
-    normalized === null ? rest : { ...rest, categoryId: normalized };
+  const updated: Task = category ? { ...rest, categoryId: category.id } : rest;
   byId.set(id, updated);
   const committed = [...byId.values()];
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(committed));
-  emit();
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(committed)); emit();
   return { task: updated, tasks: committed, category };
 }
-
-/**
- * CAT-1 — PURE grouping helper (no React, no storage). User categories sort
- * alphabetically (localeCompare), the fixed Uncategorized group is always
- * last, groups with no tasks visible under the active filter are hidden, and
- * tasks are newest-first inside each group. Tasks with no category, a null
- * categoryId, a malformed categoryId, or an assignment pointing at a missing
- * category all render under Uncategorized.
- */
-export function groupTasks(
-  tasks: Task[],
-  categories: Category[],
-  filter: Filter,
-): TaskGroup[] {
+/** CAT-1 — PURE grouping: user categories alphabetical (localeCompare),
+ * Uncategorized last, newest-first inside, empty groups hidden; counts reflect
+ * the FILTERED set; orphan/malformed ids fall back to Uncategorized. */
+export function groupTasks(tasks: Task[], categories: Category[], filter: Filter): TaskGroup[] {
   const visible = filterTasks(tasks, filter);
   const sorted = [...categories].sort((a, b) => a.name.localeCompare(b.name));
   const known = new Set(sorted.map((c) => c.id));
-  const buckets = new Map<string, Task[]>();
-  for (const c of sorted) buckets.set(c.id, []);
-  const uncategorized: Task[] = [];
+  const buckets = new Map(sorted.map((c) => [c.id, [] as Task[]]));
+  const rest: Task[] = [];
   for (const task of visible) {
     const id = typeof task.categoryId === "string" ? task.categoryId : null;
-    if (id !== null && known.has(id)) {
-      buckets.get(id)!.push(task);
-    } else {
-      uncategorized.push(task);
-    }
+    if (id !== null && known.has(id)) buckets.get(id)!.push(task); else rest.push(task);
   }
   const groups: TaskGroup[] = [];
   for (const category of sorted) {
     const bucket = sortNewestFirst(buckets.get(category.id) ?? []);
     if (bucket.length === 0) continue;
-    groups.push({
-      key: `cat:${category.id}`,
-      categoryId: category.id,
-      name: category.name,
-      tasks: bucket,
-      count: bucket.length,
-    });
+    groups.push({ key: `cat:${category.id}`, categoryId: category.id, name: category.name, tasks: bucket, count: bucket.length });
   }
-  const uncategorizedSorted = sortNewestFirst(uncategorized);
-  if (uncategorizedSorted.length > 0) {
-    groups.push({
-      key: "uncategorized",
-      categoryId: null,
-      name: UNCATEGORIZED_NAME,
-      tasks: uncategorizedSorted,
-      count: uncategorizedSorted.length,
-    });
-  }
+  const loose = sortNewestFirst(rest);
+  if (loose.length > 0) groups.push({ key: "uncategorized", categoryId: null, name: UNCATEGORIZED_NAME, tasks: loose, count: loose.length });
   return groups;
 }
