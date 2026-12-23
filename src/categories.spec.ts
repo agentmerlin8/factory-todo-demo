@@ -658,6 +658,67 @@ describe("CAT-1 — extended addTask / addTaskWithSnapshot", () => {
     });
     expect(() => addTask("Doomed")).toThrow();
   });
+
+  it("merges a task another tab commits between the strict read and the write", () => {
+    const existing: Task = {
+      id: "t1", title: "Already here", completed: false, createdAt: 1,
+    };
+    localStorage.setItem(TASKS_KEY, JSON.stringify([existing]));
+    const realGet = Storage.prototype.getItem;
+    const realSet = Storage.prototype.setItem;
+    let taskGets = 0;
+    const spy = vi
+      .spyOn(Storage.prototype, "getItem")
+      .mockImplementation(function (this: Storage, key: string) {
+        if (key === TASKS_KEY) {
+          taskGets += 1;
+          if (taskGets === 1) {
+            const other = {
+              id: "t-other", title: "FromOtherTab", completed: true, createdAt: 9,
+            };
+            const current = JSON.parse(realGet.call(this, key) || "[]");
+            realSet.call(this, key, JSON.stringify([...current, other]));
+          }
+        }
+        return realGet.call(this, key);
+      });
+    const result = addTaskWithSnapshot("Mine");
+    spy.mockRestore();
+    if (!result) throw new Error("addTaskWithSnapshot rejected a valid title");
+    expect(result.tasks.map((t) => t.id).sort()).toEqual(
+      [existing.id, "t-other", result.task.id].sort(),
+    );
+    expect(result.task.title).toBe("Mine");
+    expect(result.tasks.find((t) => t.id === result.task.id)).toEqual(result.task);
+    expect(result.tasks.find((t) => t.id === existing.id)).toEqual(existing);
+    const concurrent = result.tasks.find((t) => t.id === "t-other");
+    expect(concurrent).toEqual({
+      id: "t-other", title: "FromOtherTab", completed: true, createdAt: 9,
+    });
+    expect(concurrent && "categoryId" in concurrent).toBe(false);
+    // The committed snapshot IS what was persisted — no post-write readback.
+    expect(loadTasks()).toEqual(result.tasks);
+  });
+
+  it("propagates a write failure leaving the store unchanged (addTaskWithSnapshot)", () => {
+    const before: Task[] = [
+      { id: "t1", title: "Existing", completed: false, createdAt: 1 },
+    ];
+    localStorage.setItem(TASKS_KEY, JSON.stringify(before));
+    const rawBefore = localStorage.getItem(TASKS_KEY);
+    let calls = 0;
+    const unsubscribe = subscribe(() => {
+      calls += 1;
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+    expect(() => addTaskWithSnapshot("Mine")).toThrow();
+    expect(loadTasks()).toEqual(before);
+    expect(localStorage.getItem(TASKS_KEY)).toBe(rawBefore);
+    expect(calls).toBe(0);
+    unsubscribe();
+  });
 });
 
 describe("CAT-1 — groupTasks (pure)", () => {
