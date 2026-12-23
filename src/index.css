@@ -428,6 +428,39 @@ h1::after {
   color: var(--ink-faint);
 }
 
+/* ── Categories (CAT-1) ────────────────────────────────────────── */
+
+.category-select {
+  font: inherit; font-size: 0.85rem;
+  color: var(--ink); background: var(--surface);
+  border: 1px solid var(--rule-strong); border-radius: 8px;
+  padding: 0.35rem 0.5rem;
+}
+.category-select:focus-visible {
+  outline: 2px solid var(--focus-indicator); outline-offset: 2px;
+}
+.task-category { font-size: 0.8rem; flex-shrink: 0; }
+.group-section { margin-top: 0.9rem; }
+.group-heading {
+  margin: 0 0 0.5rem; font-size: 0.78rem; font-weight: 600;
+  letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-soft);
+}
+.manage-section { margin-top: 1.4rem; }
+.manage-panel { margin-top: 0.8rem; }
+.manage-list {
+  list-style: none; margin: 0.7rem 0 0; padding: 0;
+  display: flex; flex-direction: column; gap: 0.4rem;
+}
+.manage-item {
+  display: flex; align-items: baseline; gap: 0.8rem;
+  padding: 0.45rem 0.9rem;
+  background: var(--surface-raised); border: 1px solid var(--rule);
+  border-radius: 10px;
+}
+.manage-fixed {
+  margin-left: auto; font-size: 0.75rem; color: var(--ink-soft);
+}
+
 /* ── Utilities & motion ────────────────────────────────────────── */
 
 .visually-hidden {
