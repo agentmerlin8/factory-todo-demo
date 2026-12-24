@@ -218,24 +218,48 @@ export function addCategory(name: string): Category | null {
 
 export interface RemoveCategoryResult { category: Category; categories: Category[]; tasks: Task[]; movedTasks: Task[]; }
 
-/** AC4 two-store write: strict reads, re-read + merge both stores at the write boundary, categories key first (orphans render Uncategorized), committed snapshots returned. Null = unknown id, no write/emit. */
+/**
+ * AC4 two-store write, in deliberate order:
+ * 1. TASKS FIRST — if the categories write fails, the safe intermediate holds
+ *    (tasks moved, category still listed; orphans render Uncategorized by
+ *    construction, AC2/AC6), never a removed category with live assignments.
+ * 2. Fresh categories read immediately before the categories write, removing
+ *    ONLY the target id, so a category another tab committed survives.
+ * 3. Tasks re-read AFTER the categories write and moved on the FRESH copy
+ *    (merge by id), so a concurrent task commit survives and is moved too.
+ * Null = unknown id, no write/emit; errors propagate before emit.
+ */
 export function removeCategory(id: string): RemoveCategoryResult | null {
-  if (!readCategoriesStrict().some((c) => c.id === id)) return null;
+  const category = readCategoriesStrict().find((c) => c.id === id);
+  if (!category) return null;
+  const move = (tasks: Task[]): { tasks: Task[]; moved: Task[] } => {
+    const moved: Task[] = [];
+    const out = tasks.map((task) => {
+      if (task.categoryId !== id) return task;
+      const updated: Task = { ...task };
+      delete updated.categoryId;
+      moved.push(updated);
+      return updated;
+    });
+    return { tasks: out, moved };
+  };
+  const first = move(readTasksStrict());
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(first.tasks));
   const freshCats = readCategoriesStrict();
-  const category = freshCats.find((c) => c.id === id);
-  if (!category) return null; // removed by another tab between reads
-  const freshTasks = readTasksStrict();
-  const movedTasks: Task[] = [];
-  const committedTasks = freshTasks.map((task) => {
-    if (task.categoryId !== id) return task;
-    const moved: Task = { ...task };
-    delete moved.categoryId; movedTasks.push(moved); return moved;
-  });
   const committedCats = freshCats.filter((c) => c.id !== id);
   localStorage.setItem(CATEGORY_KEY, JSON.stringify(committedCats));
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(committedTasks));
+  const final = move(readTasksStrict());
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(final.tasks));
+  const movedById = new Map<string, Task>();
+  for (const t of first.moved) movedById.set(t.id, t);
+  for (const t of final.moved) movedById.set(t.id, t);
   emit();
-  return { category, categories: committedCats, tasks: committedTasks, movedTasks };
+  return {
+    category,
+    categories: committedCats,
+    tasks: final.tasks,
+    movedTasks: [...movedById.values()],
+  };
 }
 
 export interface SetTaskCategoryResult { task: Task; tasks: Task[]; }

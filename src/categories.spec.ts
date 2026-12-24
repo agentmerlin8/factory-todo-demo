@@ -209,6 +209,137 @@ describe("category store (CAT-1)", () => {
     expect(loadTasks()).toEqual(result?.tasks);
   });
 
+  it("removeCategory preserves a task another tab commits during the categories write", () => {
+    seedCategories([{ id: "c1", name: "Errands" }]);
+    seedTasks([legacyTask("t1", 1, { categoryId: "c1" })]);
+    const realGet = Storage.prototype.getItem;
+    const realSet = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      realSet.call(this, key, value);
+      if (key === CATEGORIES_KEY) {
+        const current = JSON.parse(realGet.call(this, TASKS_KEY) || "[]") as unknown[];
+        realSet.call(
+          this,
+          TASKS_KEY,
+          JSON.stringify([
+            ...current,
+            {
+              id: "t-tab-b",
+              title: "Other tab task",
+              completed: false,
+              createdAt: 5,
+              categoryId: "c1",
+            },
+          ]),
+        );
+      }
+    });
+    const result = removeCategory("c1");
+    vi.restoreAllMocks();
+    expect(result).not.toBeNull();
+    expect(loadTasks().map((t) => t.id).sort()).toEqual(["t-tab-b", "t1"]);
+    expect(result?.tasks.map((t) => t.id).sort()).toEqual(["t-tab-b", "t1"]);
+    for (const task of loadTasks()) {
+      expect("categoryId" in task).toBe(false);
+    }
+    for (const task of result?.tasks ?? []) {
+      expect("categoryId" in task).toBe(false);
+    }
+  });
+
+  it("removeCategory preserves a category another tab commits during the tasks read", () => {
+    seedCategories([{ id: "c1", name: "Errands" }]);
+    seedTasks([legacyTask("t1", 1, { categoryId: "c1" })]);
+    const realGet = Storage.prototype.getItem;
+    const realSet = Storage.prototype.setItem;
+    let taskGets = 0;
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (
+      this: Storage,
+      key: string,
+    ) {
+      if (key === TASKS_KEY) {
+        taskGets += 1;
+        if (taskGets === 1) {
+          const current = JSON.parse(realGet.call(this, CATEGORIES_KEY) || "[]") as unknown[];
+          realSet.call(
+            this,
+            CATEGORIES_KEY,
+            JSON.stringify([...current, { id: "c-tab", name: "OtherTab" }]),
+          );
+        }
+      }
+      return realGet.call(this, key);
+    });
+    const result = removeCategory("c1");
+    vi.restoreAllMocks();
+    expect(result).not.toBeNull();
+    expect(result?.categories).toEqual([{ id: "c-tab", name: "OtherTab" }]);
+    expect(loadCategories()).toEqual([{ id: "c-tab", name: "OtherTab" }]);
+  });
+
+  it("removeCategory tasks-write failure leaves no partial write", () => {
+    seedCategories([{ id: "c1", name: "Errands" }]);
+    const original = legacyTask("t1", 1, { categoryId: "c1" });
+    seedTasks([original]);
+    let calls = 0;
+    const unsubscribe = subscribe(() => {
+      calls += 1;
+    });
+    const realSet = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      if (key === TASKS_KEY) {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      }
+      realSet.call(this, key, value);
+    });
+    expect(() => removeCategory("c1")).toThrow();
+    unsubscribe();
+    spy.mockRestore();
+    expect(calls).toBe(0);
+    expect(loadCategories()).toEqual([{ id: "c1", name: "Errands" }]);
+    expect(loadTasks()).toEqual([original]);
+  });
+
+  it("removeCategory categories-write failure after tasks write leaves the safe intermediate", () => {
+    seedCategories([{ id: "c1", name: "Errands" }]);
+    seedTasks([legacyTask("t1", 1, { categoryId: "c1" })]);
+    let calls = 0;
+    const unsubscribe = subscribe(() => {
+      calls += 1;
+    });
+    const realSet = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      if (key === CATEGORIES_KEY) {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      }
+      realSet.call(this, key, value);
+    });
+    expect(() => removeCategory("c1")).toThrow();
+    unsubscribe();
+    spy.mockRestore();
+    expect(calls).toBe(0);
+    // Safe intermediate by construction: the TASKS write already committed, so
+    // the task is moved to Uncategorized while the category row still lists.
+    // Orphaned assignments render as Uncategorized (AC2/AC6), so the partial
+    // state is never a removed category with live assignments.
+    expect(loadCategories()).toEqual([{ id: "c1", name: "Errands" }]);
+    const tasks = loadTasks();
+    expect(tasks.map((t) => t.id)).toEqual(["t1"]);
+    expect("categoryId" in tasks[0]).toBe(false);
+  });
+
   it("removeCategory propagates storage READ errors without mutating the stores", () => {
     seedCategories([{ id: "c1", name: "Errands" }]);
     seedTasks([legacyTask("t1", 1, { categoryId: "c1" })]);
