@@ -505,4 +505,22 @@ h1::after {
   }
 }
 
+/* ── Categories (CAT-1) ────────────────────────────────────────── */
+.task-group + .task-group { margin-top: 0.6rem; }
+.group-header { display: flex; align-items: baseline; gap: 0.45rem; margin: 0.8rem 0 0.45rem; font-family: var(--serif); font-size: 1.02rem; font-weight: 600; color: var(--ink); }
+.group-count { font: 600 0.75rem var(--sans); color: var(--ink-soft); }
+.add-category-select, .task-category { font: inherit; font-size: 0.8rem; color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 0.2rem 0.35rem; }
+.task-category { margin-left: auto; }
+.task-category + .task-delete { margin-left: 0.35rem; }
+.category-section { margin-top: 1.8rem; }
+.section-heading { margin: 0 0 0.5rem; font-size: 0.78rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-faint); }
+.category-form { display: flex; gap: 0.5rem; }
+.category-input { flex: 1; min-width: 0; padding: 0.5rem 0.7rem; font: inherit; font-size: 0.9rem; color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; }
+.category-add-button { font: inherit; font-size: 0.85rem; font-weight: 600; padding: 0.45rem 0.9rem; color: var(--btn-label); background: var(--btn-fill-from); border: 0; border-radius: 10px; cursor: pointer; }
+.category-list { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.65rem; }
+.category-item { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.2rem 0.55rem; font-size: 0.85rem; color: var(--ink); background: var(--surface-raised); border: 1px solid var(--rule); border-radius: 999px; }
+.category-fixed-note { color: var(--ink-faint); font-size: 0.72rem; }
+.category-remove { font: 600 0.78rem var(--sans); color: var(--danger); background: none; border: 0; cursor: pointer; }
+.add-category-select:focus-visible, .task-category:focus-visible, .category-input:focus-visible, .category-add-button:focus-visible, .category-remove:focus-visible { outline: 2px solid var(--focus-indicator); outline-offset: 2px; }
+
 /* MRG-2 verification: a normal change alongside rename + CRLF */
